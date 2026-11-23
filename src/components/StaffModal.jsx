@@ -2,6 +2,9 @@
 import { useRef, useState } from 'react';
 import { supabase } from '../lib/supabase/client';
 import { saveStaffFromModal } from '../services/staffProfileSave';
+import { WORK_CATEGORIES, workCategory } from '../services/coverageInsights';
+import { db } from '../supabase';
+import { doc, setDoc } from '../lib/supabase/firestoreCompat';
 
 function StaffModal({ staff = null, userData, onClose, onSaved }) {
   const [form, setForm] = useState({
@@ -20,6 +23,7 @@ function StaffModal({ staff = null, userData, onClose, onSaved }) {
     nextModality: staff?.nextModality || '',
     position: staff?.position || 'COLABORADOR',
     sanitaryCardUnlock: staff?.sanitaryCardUnlock || false,
+    workCategory: workCategory(staff),
   });
   const [loading, setLoading] = useState(false);
   const savedProfileId = useRef(staff?.id ?? null);
@@ -38,13 +42,23 @@ function StaffModal({ staff = null, userData, onClose, onSaved }) {
     setLoading(true);
 
     try {
-      await saveStaffFromModal(supabase, {
+      const savedId = await saveStaffFromModal(supabase, {
         form,
         staff,
         storeId: staff?.storeId || userData?.storeId,
         staffId: savedProfileId.current,
         onProfileSaved: id => { savedProfileId.current = id; },
       });
+
+      // The category lives in the profile's extra data, saved the same way as
+      // the schedule editor does, so both screens read the same value.
+      if (form.workCategory !== workCategory(staff)) {
+        try {
+          await setDoc(doc(db, 'staff_profiles', savedId), { workCategory: form.workCategory }, { merge: true });
+        } catch (categoryError) {
+          throw new Error(`El perfil ya se guardó, pero no la categoría de trabajo: ${categoryError?.message || 'error desconocido'}. Puedes reintentar en este formulario.`);
+        }
+      }
 
       onSaved();
     } catch (err) {
@@ -168,6 +182,17 @@ function StaffModal({ staff = null, userData, onClose, onSaved }) {
               <option value="ASISTENTE">ASISTENTE</option>
               <option value="GERENTE">GERENTE</option>
             </select>
+          </div>
+
+          <div>
+            <label htmlFor="staff-work-category" className={labelCls}>Categoría de trabajo</label>
+            <select id="staff-work-category" name="workCategory" value={form.workCategory} onChange={handleChange} className={inputCls}>
+              <option value="">Sin categorizar</option>
+              {Object.entries(WORK_CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <p className="text-xs text-gray-400 mt-1">
+              Define en qué áreas del mapa de cobertura puede trabajar. Multifuncional habilita Producción y Servicio.
+            </p>
           </div>
 
           <div>
