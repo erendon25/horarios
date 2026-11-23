@@ -155,3 +155,135 @@ test('no escribe carga limpia ni acepta un sobre que pertenece a otra cuenta', (
     assert.equal(wrong.getSnapshot().dirtyStaff.size, 0);
     assert.ok(wrong.getSnapshot().persistenceError);
 });
+
+test('un borrador viejo de otra PC no tapa lo publicado después y queda para revisión', () => {
+    const laptop = memory(), otherPc = memory();
+    const stalePc = createScheduleDraft(scope, () => otherPc);
+    stalePc.hydrate(remote);
+    edit(stalePc, 'saturday', shift('07:00')); // never saved on this PC
+
+    const editor = createScheduleDraft(scope, () => laptop);
+    editor.hydrate(remote);
+    edit(editor, 'saturday', shift('09:00'));
+    edit(editor, 'sunday', shift('16:00'));
+    const saved = editor.beginSave();
+    editor.acknowledgeSave(saved);
+    const published = { alice: { ...remote.alice, ...saved.schedules.alice } };
+
+    const reopened = createScheduleDraft(scope, () => otherPc);
+    reopened.hydrate(published);
+    const view = reopened.getSnapshot();
+    assert.equal(view.schedules.alice.saturday.start, '09:00', 'lo publicado gana');
+    assert.equal(view.schedules.alice.sunday.start, '16:00');
+    assert.equal(view.dirtyStaff.size, 0);
+    assert.equal(view.staleChanges.alice.saturday.start, '07:00', 'la copia local no se pierde');
+    assert.equal(reopened.beginSave().changes.alice, undefined, 'Guardar no reenvía la copia vieja');
+
+    const again = createScheduleDraft(scope, () => otherPc);
+    again.hydrate(published);
+    assert.equal(again.getSnapshot().staleChanges.alice.saturday.start, '07:00', 'sigue disponible tras recargar');
+    again.restoreStale();
+    assert.equal(again.getSnapshot().schedules.alice.saturday.start, '07:00');
+    assert.deepEqual([...again.getSnapshot().dirtyStaff], ['alice']);
+    assert.deepEqual(again.getSnapshot().staleChanges, {});
+    const afterRestore = createScheduleDraft(scope, () => otherPc);
+    afterRestore.hydrate(published);
+    assert.equal(afterRestore.getSnapshot().schedules.alice.saturday.start, '07:00', 'recuperado explícitamente se mantiene');
+});
+
+test('descartar la copia local deja solo lo publicado, también tras recargar', () => {
+    const storage = memory();
+    const old = createScheduleDraft(scope, () => storage);
+    old.hydrate(remote);
+    edit(old, 'monday', shift('06:00'));
+    const published = { alice: { ...remote.alice, monday: shift('12:00') } };
+    const reopened = createScheduleDraft(scope, () => storage);
+    reopened.hydrate(published);
+    edit(reopened, 'sunday', shift('15:00'));
+    assert.equal(reopened.getSnapshot().staleChanges.alice.monday.start, '06:00', 'editar otro día no borra la copia');
+    reopened.discardStale();
+    const fresh = createScheduleDraft(scope, () => storage);
+    fresh.hydrate(published);
+    assert.deepEqual(fresh.getSnapshot().staleChanges, {});
+    assert.equal(fresh.getSnapshot().schedules.alice.monday.start, '12:00');
+    assert.equal(fresh.getSnapshot().schedules.alice.sunday.start, '15:00', 'las ediciones vigentes siguen pendientes');
+});
+
+test('borradores de antes de esta versión: se apartan solo si el servidor se guardó después', () => {
+    const oldEnvelope = () => {
+        const storage = memory();
+        storage.setItem(scheduleDraftKey(scope), JSON.stringify({ version: 2, ...scope, updatedAt: '2026-11-01T10:00:00.000Z',
+            changes: { alice: { monday: shift('10:00'), saturday: shift('05:00') } } }));
+        return storage;
+    };
+    const outdated = createScheduleDraft(scope, (storage => () => storage)(oldEnvelope()));
+    outdated.hydrate({ alice: { ...remote.alice, updatedAt: '2026-11-02T08:00:00.000Z' } });
+    assert.equal(outdated.getSnapshot().schedules.alice.saturday.start, '11:00', 'lo publicado después gana');
+    assert.deepEqual(Object.keys(outdated.getSnapshot().staleChanges.alice), ['saturday'], 'el lunes igual a lo publicado se descarta');
+    assert.equal(outdated.getSnapshot().dirtyStaff.size, 0);
+
+    for (const updatedAt of ['2026-10-30T08:00:00.000Z', undefined]) {
+        const pending = createScheduleDraft(scope, (storage => () => storage)(oldEnvelope()));
+        pending.hydrate({ alice: { ...remote.alice, updatedAt } });
+        assert.equal(pending.getSnapshot().schedules.alice.saturday.start, '05:00', 'un borrador pendiente más reciente se sigue aplicando');
+        assert.deepEqual(pending.getSnapshot().staleChanges, {});
+    }
+});
+
+test('guardar un día elimina su copia local pendiente de revisión', () => {
+    const storage = memory();
+    const old = createScheduleDraft(scope, () => storage);
+    old.hydrate(remote);
+    edit(old, 'saturday', shift('05:00'));
+    const published = { alice: { ...remote.alice, saturday: shift('09:00') } };
+    const draft = createScheduleDraft(scope, () => storage);
+    draft.hydrate(published);
+    edit(draft, 'saturday', shift('10:00'));
+    draft.acknowledgeSave(draft.beginSave());
+    assert.deepEqual(draft.getSnapshot().staleChanges, {});
+});
+
+test('si nadie publicó desde otra PC, el borrador pendiente se sigue aplicando', () => {
+    const storage = memory();
+    const first = createScheduleDraft(scope, () => storage);
+    first.hydrate(remote);
+    edit(first, 'saturday', shift('09:00'));
+    const reopened = createScheduleDraft(scope, () => storage);
+    reopened.hydrate({ ...remote, bob: { monday: shift('08:00') } });
+    assert.equal(reopened.getSnapshot().schedules.alice.saturday.start, '09:00');
+    assert.deepEqual(reopened.getSnapshot().staleChanges, {});
+});
+
+test('si un día choca con lo publicado, se aparta toda la semana editada de ese colaborador', () => {
+    const storage = memory();
+    const old = createScheduleDraft(scope, () => storage);
+    old.hydrate({ ...remote, bob: { monday: shift('08:00') } });
+    old.edit(current => ({ ...current,
+        alice: { ...current.alice, monday: { off: true }, tuesday: { ...shift('10:00'), bukRestDays: 2 } },
+        bob: { ...current.bob, tuesday: shift('12:00') } }));
+    const published = { alice: { ...remote.alice, monday: shift('07:00') }, bob: { monday: shift('08:00') } };
+    const reopened = createScheduleDraft(scope, () => storage);
+    reopened.hydrate(published);
+    const view = reopened.getSnapshot();
+    assert.deepEqual(Object.keys(view.staleChanges.alice).sort(), ['monday', 'tuesday']);
+    assert.equal(view.schedules.alice.tuesday, undefined, 'no queda media semana aplicada');
+    assert.equal(view.schedules.bob.tuesday.start, '12:00', 'otros colaboradores sin conflicto conservan su borrador');
+    assert.deepEqual([...view.dirtyStaff], ['bob']);
+});
+
+test('tras guardar, la copia local queda igual a la del servidor y no se aparta al recargar', () => {
+    const storage = memory();
+    const draft = createScheduleDraft(scope, () => storage);
+    draft.hydrate(remote);
+    edit(draft, 'saturday', shift('09:00'));
+    const saving = draft.beginSave();
+    edit(draft, 'sunday', shift('15:00')); // edited while saving
+    const serverCopy = { alice: { staffId: 'alice', ...remote.alice, saturday: { ...shift('09:00'), feriado: false, holiday: false, notes: '' },
+        tuesday: { start: '', end: '', position: '', off: false, feriado: false, holiday: false, notes: '' } } };
+    draft.acknowledgeSave(saving, serverCopy);
+    assert.equal(draft.getSnapshot().schedules.alice.saturday.notes, '', 'usa la versión del servidor');
+    const reopened = createScheduleDraft(scope, () => storage);
+    reopened.hydrate(serverCopy);
+    assert.deepEqual(reopened.getSnapshot().staleChanges, {}, 'diferencias de formato no cuentan como publicación externa');
+    assert.equal(reopened.getSnapshot().schedules.alice.sunday.start, '15:00');
+});

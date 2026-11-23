@@ -4,12 +4,13 @@ import { isBukScheduleExempt } from './scheduleStaffOrder.js';
 import { getShiftAvailability } from './shiftAvailability.js';
 import { getScheduleBreakOptions } from './scheduleHours.js';
 import { workCategory } from './coverageInsights.js';
+import { normalizeScheduleDay } from './scheduleDayNormalize.js';
 
-const stableValue = value => Array.isArray(value) ? value.map(stableValue)
-  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,stableValue(value[key])])) : value;
-export const placementFingerprint = (schedules, id) => JSON.stringify(stableValue(Object.fromEntries(
-  SCHEDULE_DAYS.filter(day=>schedules[id]?.[day]!==undefined).map(day=>[day,schedules[id][day]])
-)));
+// Compared by content: a just-saved local copy and the server's copy of the
+// same week must produce the same fingerprint.
+export const placementFingerprint = (schedules, id) => JSON.stringify(Object.fromEntries(
+  SCHEDULE_DAYS.map(day=>[day,normalizeScheduleDay(schedules[id]?.[day])]).filter(([,value])=>value!==null)
+));
 const clock = value => clockFromMinutes((value + 2880) % 1440);
 const overlaps = (a, b) => a.start < b.end && a.end > b.start;
 

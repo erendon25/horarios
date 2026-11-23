@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { approvedBukShifts } from '../src/services/bukSchedule.js';
+import { normalizeScheduleDay } from '../src/services/scheduleDayNormalize.js';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const port = process.env.BUK_QUOTA_QA_PORT || '4187';
 const base = `http://127.0.0.1:${port}`;
@@ -96,7 +97,8 @@ try {
   for (const key of ['tuesday', 'wednesday', 'thursday', 'friday', 'sunday']) {
     const { bukRestDays: beforeRest, ...before } = fixture.schedules.PT1[key];
     const { bukRestDays: afterRest, ...after } = saved[key];
-    assert.deepEqual(after, before, `Unedited ${key} is preserved`);
+    // The server returns days with its own defaults (feriado/holiday/notes); compare content.
+    assert.deepEqual(normalizeScheduleDay(after), normalizeScheduleDay(before), `Unedited ${key} is preserved`);
   }
   assert.equal(saved.monday.position, fixture.schedules.PT1.monday.position);
   assert.equal(saved.saturday.position, fixture.schedules.PT1.saturday.position);

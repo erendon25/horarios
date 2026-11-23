@@ -112,6 +112,8 @@ const mapSchedule = (row) => {
     staffId: row.staff_id,
     storeId: row.store_id,
     weekKey: weekKey(row.week_start),
+    // When the week was last saved; lets an old local draft know it is outdated.
+    updatedAt: row.updated_at ?? null,
   };
   for (const shift of row.schedule_shifts ?? []) {
     const index = Math.round((new Date(`${shift.work_date}T12:00:00Z`) - new Date(`${row.week_start}T12:00:00Z`)) / 86400000);

@@ -404,8 +404,23 @@ export default function WeeklyScheduleEditor() {
 
             await batch.commit();
 
+            // Leer lo publicado tal como lo devuelve el servidor, para que las
+            // comprobaciones de Mover, colocar y breaks no lo vean como un cambio
+            // externo y no haga falta recargar. Si la lectura falla, el guardado
+            // ya está hecho y se usa la versión enviada.
+            let published = null;
+            try {
+                const reads = await Promise.all(dirtyArray.map(async staffId => {
+                    const snapshot = await getDoc(doc(db, 'schedules', `${staffId}_${wk}`));
+                    return [staffId, snapshot.exists() ? snapshot.data() : null];
+                }));
+                published = Object.fromEntries(reads.filter(([, value]) => value));
+            } catch (readError) {
+                console.warn('[Horarios] No se pudo releer lo guardado:', readError);
+            }
+
             // Confirmar solo la versión enviada; conservar ediciones posteriores.
-            draftController.acknowledgeSave(savedDraft);
+            draftController.acknowledgeSave(savedDraft, published);
 
             setSaveStatus('success');
         } catch (err) {
@@ -1559,7 +1574,7 @@ export default function WeeklyScheduleEditor() {
                     <button type="button" onClick={() => setAvailabilityReload(value => value + 1)} className="rounded-lg border border-red-300 bg-white px-3 py-2 font-semibold">Reintentar disponibilidad</button>
                 </div>}
 
-                {wk && (!focusMode || draft.persistenceError || saveStatus === 'error' || draft.loadError || !draft.ready || Object.keys(draft.legacyChanges).length > 0) && (
+                {wk && (!focusMode || draft.persistenceError || saveStatus === 'error' || draft.loadError || !draft.ready || Object.keys(draft.legacyChanges).length > 0 || Object.keys(draft.staleChanges).length > 0 || (hasUnsavedChanges && draft.recovered)) && (
                     <div className={focusMode ? 'mb-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-950' : 'mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950'} role="status">
                         <p className="font-semibold">
                             {hasUnsavedChanges
@@ -1590,6 +1605,34 @@ export default function WeeklyScheduleEditor() {
                                     )))}
                                 </ul>
                                 <button type="button" onClick={() => draftController.restoreLegacy()} className="rounded-lg bg-amber-700 px-3 py-2 text-white font-semibold">Recuperar esta copia como borrador</button>
+                            </details>
+                        )}
+                        {Object.keys(draft.staleChanges).length > 0 && (
+                            <details data-testid="stale-draft-review" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
+                                <summary className="cursor-pointer font-semibold">
+                                    Se muestra el horario publicado. Este navegador tenía cambios más antiguos de {Object.keys(draft.staleChanges).length} colaborador(es) que no se aplicaron.
+                                </summary>
+                                <p className="my-2">El horario se guardó después desde otro equipo o sesión, así que tiene prioridad. Revisa la copia local solo si necesitas recuperar algo de ella.</p>
+                                {(() => {
+                                    const staleDays = Object.entries(draft.staleChanges).flatMap(([id, days]) => Object.entries(days).map(([day, shift]) => ({ id, day, local: contextShiftLabel(shift), published: contextShiftLabel(schedules[id]?.[day]) })));
+                                    const visible = staleDays.filter(item => item.local !== item.published);
+                                    const hidden = staleDays.length - visible.length;
+                                    return <>
+                                        <ul className="my-2 max-h-64 overflow-auto space-y-1">
+                                            {visible.map(({ id, day, local, published }) => {
+                                                const person = staff.find(item => item.id === id);
+                                                return <li key={`${id}-${day}`}>
+                                                    {person ? `${person.name} ${person.lastName || ''}` : id} — {weekdayLabels[day]}: copia local {local} · publicado {published}
+                                                </li>;
+                                            })}
+                                        </ul>
+                                        {hidden > 0 && <p className="mb-2 text-xs">Otros {hidden} día(s) tienen el mismo horario y solo difieren en datos internos, como el conteo de descansos de la semana.</p>}
+                                    </>;
+                                })()}
+                                <div className="flex flex-wrap gap-2">
+                                    <button type="button" onClick={() => draftController.discardStale()} className="rounded-lg bg-amber-700 px-3 py-2 font-semibold text-white">Mantener lo publicado y descartar la copia</button>
+                                    <button type="button" onClick={() => { if (window.confirm('Los turnos de la copia local reemplazarán a los publicados en tu borrador. No se publican hasta que pulses Guardar. ¿Continuar?')) draftController.restoreStale(); }} className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold">Recuperar la copia local como borrador</button>
+                                </div>
                             </details>
                         )}
                     </div>

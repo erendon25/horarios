@@ -5,6 +5,9 @@ import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {scheduleDraftKey} from '../src/services/scheduleDraft.js';
+import {normalizeScheduleDay} from '../src/services/scheduleDayNormalize.js';
+// The server returns saved days with its own defaults (feriado/holiday/notes): compare content.
+const sameDay=(actual,expected,message)=>assert.deepEqual(normalizeScheduleDay(actual),normalizeScheduleDay(expected),message);
 const playwrightModule=process.env.PLAYWRIGHT_MODULE || 'playwright';
 const {chromium}=await import(isAbsolute(playwrightModule)?pathToFileURL(playwrightModule).href:playwrightModule);
 const port=process.env.BUK_QA_PORT || '4187';
@@ -87,7 +90,7 @@ try {
   assert.equal(saved.monday.start,'06:45');assert.equal(saved.monday.splitShift,true);
   assert.equal(saved.monday.start2,'17:00');assert.equal(saved.monday.end2,'19:00');
   assert.equal(saved.monday.extraHoursPost,1);assert.equal(saved.monday.position,'LANDING');
-  assert.deepEqual(saved.tuesday,draftTuesday);assert.deepEqual(saved.wednesday,historical.wednesday);
+  sameDay(saved.tuesday,draftTuesday);sameDay(saved.wednesday,historical.wednesday);
   assert.equal(await page.evaluate(()=>window.bukQaWrites.length),1,'Only the edited collaborator is saved');
   assert.deepEqual((await storedDraft()).changes,{});
   pass('Editar, guardar y recargar conserva ambos tramos históricos, el borrador recuperado y los demás días');
@@ -104,7 +107,7 @@ try {
   assert.equal(saved.monday.splitShift,false);assert.equal(saved.monday.start2,'');assert.equal(saved.monday.end2,'');
   assert.equal(saved.monday.bukApprovedShiftId,fixture.schedules.FT1.monday.bukApprovedShiftId);
   assert.equal(saved.monday.extraHoursPost,1);assert.equal(saved.monday.position,'LANDING');
-  assert.deepEqual(saved.tuesday,draftTuesday);assert.deepEqual(saved.wednesday,historical.wednesday);
+  sameDay(saved.tuesday,draftTuesday);sameDay(saved.wednesday,historical.wednesday);
   pass('Elegir explícitamente un horario BUK reemplaza ambos tramos sin perder extras, posición ni otros días');
   assert.deepEqual(errors,[]);
   await writeFile(`${output}/resultado.json`,JSON.stringify({status:'PASS',passed,errors,scope:'Editor React real con identidades ficticias y persistencia HTTP aislada; sin datos de producción'},null,2));
