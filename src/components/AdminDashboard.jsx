@@ -64,6 +64,7 @@ import StaffModal from './StaffModal';
 import StaffPlanillaImport from './StaffPlanillaImport';
 import SanitaryCardQuickEdit from './SanitaryCardQuickEdit';
 import ArchivedStaffHistory from './ArchivedStaffHistory';
+import ExtraHoursConsultation from './ExtraHoursConsultation';
 import VHLConsultation from './VHLConsultation';
 import ScheduleRequestsManager from './ScheduleRequestsManager';
 import { isStaffActive } from './Training/staffStatus';
@@ -232,6 +233,7 @@ function AdminDashboard() {
     const [tempAbilities, setTempAbilities] = useState([]);
     const [showCesadosModal, setShowCesadosModal] = useState(false);
     const [showArchivedHistory, setShowArchivedHistory] = useState(false);
+    const [showExtraHours, setShowExtraHours] = useState(false);
     useEffect(() => {
         if (!showCesadosModal) return;
         const previousBodyOverflow = document.body.style.overflow;
@@ -1538,7 +1540,25 @@ function AdminDashboard() {
                             </div>
 
                             <div className="overflow-y-auto p-6 bg-slate-50 space-y-6">
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+
+                                    <button
+                                        onClick={() => { setShowHRPanel(false); setShowExtraHours(true); }}
+                                        className="bg-white border border-emerald-100 rounded-2xl p-5 text-left hover:border-emerald-300 hover:shadow-md transition-all"
+                                    >
+                                        <div className="flex items-center justify-between gap-3">
+                                            <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl">
+                                                <Clock className="w-6 h-6" />
+                                            </div>
+                                            <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600 bg-emerald-50 px-2 py-1 rounded-full">
+                                                Consulta
+                                            </span>
+                                        </div>
+                                        <h3 className="font-black text-slate-900 mt-4">Horas extras</h3>
+                                        <p className="text-sm text-slate-500 mt-1">
+                                            Busca colaboradores activos y consulta sus horas extras por fechas.
+                                        </p>
+                                    </button>
 
                                     <button onClick={() => { setShowHRPanel(false); setShowArchivedHistory(true); }} className="bg-white border border-slate-200 rounded-2xl p-5 text-left hover:shadow-md">
                                         <h3 className="font-black text-slate-900">Archivo de horarios</h3>
@@ -2152,6 +2172,10 @@ function AdminDashboard() {
                 )}
 
                 {/* Modal Consultar Ceses */}
+                {showExtraHours && userData?.storeId && (
+                    <ExtraHoursConsultation storeId={userData.storeId} staff={staff} onClose={() => { setShowExtraHours(false); setShowHRPanel(true); }} />
+                )}
+
                 {showArchivedHistory && <ArchivedStaffHistory storeId={userData.storeId} onClose={() => setShowArchivedHistory(false)} />}
 
                 {showCesadosModal && (() => {
